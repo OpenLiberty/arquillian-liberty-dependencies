@@ -65,20 +65,29 @@ def performBuild(platform, javaVersion) {
     def jdkHome = findJdkHome(cell, jdkRoot)
     def binSep = isUnix() ? '/' : '\\'
     def settings = isUnix() ? '$LT_ARTIFACTORY_SETTINGS_FILE' : '%LT_ARTIFACTORY_SETTINGS_FILE%'
+    def repoVar = isUnix() ? '$MVN_REPO' : '%MVN_REPO%'
+
+    // Matrix cells can run concurrently on the same agent, so each cell uses its own
+    // local repository. A shared ~/.m2 makes the install of the snapshot jars collide.
+    def mvnRepo = "${env.WORKSPACE}${binSep}.m2${binSep}repository"
 
     withEnv([
         "JAVA_HOME=${jdkHome}",
-        "PATH+JDK=${jdkHome}${binSep}bin"
+        "PATH+JDK=${jdkHome}${binSep}bin",
+        "MVN_REPO=${mvnRepo}"
     ]) {
         runShell("[${cell}] java -version", 'java -version')
         withArtifactory {
             // Same steps as the "Build with Maven" step of .github/workflows/maven.yml
-            runShell("[${cell}] mvn clean install", "mvn -V clean install -ntp -s \"${settings}\"")
-            runShell("[${cell}] mvn verify -Pit", "mvn verify -Pit -U -ntp -s \"${settings}\"")
+            runShell("[${cell}] mvn clean install", "mvn -V clean install -ntp -s \"${settings}\" -Dmaven.repo.local=\"${repoVar}\"")
+            runShell("[${cell}] mvn verify -Pit", "mvn verify -Pit -U -ntp -s \"${settings}\" -Dmaven.repo.local=\"${repoVar}\"")
         }
-        // Same as the "Run Gradle tests" step of .github/workflows/maven.yml
+        // Same as the "Run Gradle tests" step of .github/workflows/maven.yml.
+        // Gradle's mavenLocal() honors -Dmaven.repo.local, so it finds the artifacts installed above.
         dir('gradle-tests') {
-            runShell("[${cell}] Gradle tests", isUnix() ? './gradlew clean build -i -s' : 'gradlew.bat clean build -i -s')
+            runShell("[${cell}] Gradle tests", isUnix()
+                ? "./gradlew clean build -i -s -Dmaven.repo.local=\"${repoVar}\""
+                : "gradlew.bat clean build -i -s -Dmaven.repo.local=\"${repoVar}\"")
         }
     }
 }
