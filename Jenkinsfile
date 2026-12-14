@@ -80,15 +80,33 @@ def performBuild(platform, javaVersion) {
         withArtifactory {
             // Same steps as the "Build with Maven" step of .github/workflows/maven.yml
             runShell("[${cell}] mvn clean install", "mvn -V clean install -ntp -s \"${settings}\" -Dmaven.repo.local=\"${repoVar}\"")
-            runShell("[${cell}] mvn verify -Pit", "mvn verify -Pit -U -ntp -s \"${settings}\" -Dmaven.repo.local=\"${repoVar}\"")
         }
-        // Same as the "Run Gradle tests" step of .github/workflows/maven.yml.
-        // Gradle's mavenLocal() honors -Dmaven.repo.local, so it finds the artifacts installed above.
-        dir('gradle-tests') {
-            runShell("[${cell}] Gradle tests", isUnix()
-                ? "./gradlew clean build -i -s -Dmaven.repo.local=\"${repoVar}\""
-                : "gradlew.bat clean build -i -s -Dmaven.repo.local=\"${repoVar}\"")
+        // The integration tests and the Gradle tests start a Liberty server on the fixed ports
+        // 9080/9443. Both Windows cells run on the same agent, so only one may run them at a time.
+        // Linux agents are isolated, so no lock is needed there.
+        withPortLock(platform) {
+            withArtifactory {
+                runShell("[${cell}] mvn verify -Pit", "mvn verify -Pit -U -ntp -s \"${settings}\" -Dmaven.repo.local=\"${repoVar}\"")
+            }
+            // Same as the "Run Gradle tests" step of .github/workflows/maven.yml.
+            // Gradle's mavenLocal() honors -Dmaven.repo.local, so it finds the artifacts installed above.
+            dir('gradle-tests') {
+                runShell("[${cell}] Gradle tests", isUnix()
+                    ? "./gradlew clean build -i -s -Dmaven.repo.local=\"${repoVar}\""
+                    : "gradlew.bat clean build -i -s -Dmaven.repo.local=\"${repoVar}\"")
+            }
         }
+    }
+}
+
+// Serializes the body per agent on Windows (needs the Lockable Resources plugin); runs it directly elsewhere.
+def withPortLock(String platform, Closure body) {
+    if (platform == 'windows') {
+        lock(resource: "liberty-server-ports-${env.NODE_NAME}") {
+            body()
+        }
+    } else {
+        body()
     }
 }
 
