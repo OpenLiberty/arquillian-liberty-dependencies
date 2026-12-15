@@ -72,14 +72,12 @@ def performBuild(javaVersion) {
         "PATH+JDK=${jdkHome}\\bin"
     ]) {
         bat(label: "[${cell}] java -version", script: 'java -version')
-        withArtifactory {
-            // Same steps as the "Build with Maven" step of .github/workflows/maven.yml
-            bat(label: "[${cell}] mvn clean install", script: 'mvn -V clean install -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
-        }
-        // The integration tests and the Gradle tests start a Liberty server on the fixed ports
-        // 9080/9443. Both Windows cells run on the same agent, so only one may run them at a time.
+        // Serializes build execution per Windows agent to prevent concurrent ~/.m2 snapshot
+        // collisions and fixed port (9080/9443) conflicts between matrix cells.
         lock(resource: "liberty-server-ports-${env.NODE_NAME}") {
             withArtifactory {
+                // Same steps as the "Build with Maven" step of .github/workflows/maven.yml
+                bat(label: "[${cell}] mvn clean install", script: 'mvn -V clean install -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
                 bat(label: "[${cell}] mvn verify -Pit", script: 'mvn verify -Pit -U -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
             }
             // Same as the "Run Gradle tests" step of .github/workflows/maven.yml.
