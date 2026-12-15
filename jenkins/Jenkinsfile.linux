@@ -46,6 +46,16 @@ pipeline {
             }
         }
     }
+
+    post {
+        always {
+            githubNotify(
+                context: 'jenkins/linux-build',
+                status: currentBuild.currentResult == 'SUCCESS' ? 'SUCCESS' : 'FAILURE',
+                description: "Build ${currentBuild.currentResult}"
+            )
+        }
+    }
 }
 
 // --- Helper Functions to prevent Jenkins "Method too large" error ---
