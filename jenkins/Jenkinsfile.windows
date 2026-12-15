@@ -75,7 +75,7 @@ def performBuild(javaVersion) {
         // 9080/9443. Both Windows cells run on the same agent, so only one may run them at a time.
         lock(resource: "liberty-server-ports-${env.NODE_NAME}") {
             withArtifactory {
-                bat(label: "[${cell}] mvn verify -Pit", script: 'mvn verify -Pit -U -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%" -Dmaven.repo.local="%MVN_REPO%"')
+                bat(label: "[${cell}] mvn verify -Pit", script: 'mvn verify -Pit -U -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%" -Dmaven.repo.local="%MVN_REPO%" -Dinvoker.settingsFile="%LT_ARTIFACTORY_SETTINGS_FILE%" -Dinvoker.profiles="" -Dinvoker.streamLogs=true')
             }
             // Same as the "Run Gradle tests" step of .github/workflows/maven.yml.
             // Gradle's mavenLocal() honors -Dmaven.repo.local, so it finds the artifacts installed above.
