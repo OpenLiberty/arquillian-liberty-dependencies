@@ -16,7 +16,7 @@ pipeline {
                 )
             }
         }
-        stage('PR Verification') {
+        stage('PR Verification (Linux)') {
             matrix {
                 axes {
                     axis {
