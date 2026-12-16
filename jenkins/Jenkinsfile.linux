@@ -58,7 +58,6 @@ pipeline {
     }
 }
 
-// --- Helper Functions to prevent Jenkins "Method too large" error ---
 
 def performBuild(javaVersion) {
     def cell = "Linux / Java ${javaVersion}"
@@ -73,11 +72,10 @@ def performBuild(javaVersion) {
     ]) {
         sh(label: "[${cell}] java -version", script: 'java -version')
         withArtifactory {
-            // Same steps as the "Build with Maven" step of .github/workflows/maven.yml
             sh(label: "[${cell}] mvn clean install", script: 'mvn -V clean install -ntp -s "$LT_ARTIFACTORY_SETTINGS_FILE"')
             sh(label: "[${cell}] mvn verify -Pit", script: 'mvn verify -Pit -U -ntp -s "$LT_ARTIFACTORY_SETTINGS_FILE"')
         }
-        // Same as the "Run Gradle tests" step of .github/workflows/maven.yml.
+        
         dir('gradle-tests') {
             sh(label: "[${cell}] Gradle tests", script: './gradlew clean build -i -s')
         }
