@@ -62,6 +62,10 @@ subprojects {
          }
     }
 
+    arquillianConfiguration {
+        arquillianProperties = ['serverStartTimeout': '120', 'serverStopTimeout': '120']
+    }
+
     dependencyManagement {
         imports {
             mavenBom "org.jboss.arquillian:arquillian-bom:1.9.1.Final"
