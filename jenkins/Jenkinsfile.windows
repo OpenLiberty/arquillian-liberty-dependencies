@@ -64,6 +64,9 @@ pipeline {
                 description: "Build ${currentBuild.currentResult}"
             )
         }
+        cleanup {
+            killStaleLibertyServers("windows / cleanup")
+        }
     }
 }
 
@@ -82,7 +85,8 @@ def performBuild(javaVersion) {
         bat(label: "[${cell}] java -version", script: 'java -version')
         // Serializes build execution per Windows agent to prevent concurrent ~/.m2 snapshot
         // collisions and fixed port (9080/9443) conflicts between matrix cells.
-        lock(resource: "liberty-server-ports-${env.NODE_NAME}") {
+        // The lock name is shared with the other liberty-arquillian pipeline so both exclude each other.
+        lock(resource: "liberty-arquillian-${env.NODE_NAME}") {
             // Kill Liberty servers left behind by earlier aborted/failed builds; they keep 9080/9443 bound.
             killStaleLibertyServers(cell)
             try {
