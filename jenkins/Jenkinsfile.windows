@@ -8,6 +8,11 @@ pipeline {
         disableConcurrentBuilds()
     }
 
+    environment {
+        LT_ARTIFACTORY_USERNAME = credentials('wasdev.artifactory.username')
+        LT_ARTIFACTORY_PASSWORD = credentials('wasdev.artifactory.password')
+    }
+
     stages {
         stage('Notify GitHub - Start') {
             steps {
@@ -18,39 +23,26 @@ pipeline {
                 )
             }
         }
+        stage('Checkout liberty-arquillian') {
+            steps {
+                checkout scm
+            }
+        }
+        // Java versions run one after another in the same workspace, so there is a single
+        // workspace (no @2/@3), and the Liberty test ports 9080/9443 are never used by two cells at once.
+        // A failure on one Java version is recorded but does not skip the next version.
         stage('PR Verification (Windows)') {
-            matrix {
-                axes {
-                    axis {
-                        name 'JAVA_VERSION'
-                        values '11', '21'
-                    }
-                }
-                agent {
-                    label 'common-components-windows'
-                }
-                environment {
-                    LT_ARTIFACTORY_USERNAME = credentials('wasdev.artifactory.username')
-                    LT_ARTIFACTORY_PASSWORD = credentials('wasdev.artifactory.password')
-                }
-                stages {
-                    stage('Checkout liberty-arquillian') {
-                        steps {
-                            checkout scm
-                        }
-                    }
-                    stage('Build and Test') {
-                        steps {
-                            script {
-                                performBuild(env.JAVA_VERSION)
+            steps {
+                script {
+                    ['11', '21'].each { javaVersion ->
+                        stage("Java ${javaVersion}") {
+                            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                                try {
+                                    performBuild(javaVersion)
+                                } finally {
+                                    performPost(javaVersion)
+                                }
                             }
-                        }
-                    }
-                }
-                post {
-                    always {
-                        script {
-                            performPost(env.JAVA_VERSION)
                         }
                     }
                 }
