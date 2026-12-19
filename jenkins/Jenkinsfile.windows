@@ -1,0 +1,142 @@
+pipeline {
+    agent {
+        label 'common-components-windows'
+    }
+
+    options {
+        timeout(time: 120, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        LT_ARTIFACTORY_USERNAME = credentials('wasdev.artifactory.username')
+        LT_ARTIFACTORY_PASSWORD = credentials('wasdev.artifactory.password')
+    }
+
+    stages {
+        stage('Notify GitHub - Start') {
+            steps {
+                githubNotify(
+                    context: 'jenkins/windows-build',
+                    status: 'PENDING',
+                    description: 'Build in progress...'
+                )
+            }
+        }
+        stage('Checkout liberty-arquillian') {
+            steps {
+                checkout scm
+            }
+        }
+        // Java versions run one after another in the same workspace, so there is a single
+        // workspace (no @2/@3), and the Liberty test ports 9080/9443 are never used by two cells at once.
+        // A failure on one Java version is recorded but does not skip the next version.
+        stage('PR Verification (Windows)') {
+            steps {
+                script {
+                    ['11', '21'].each { javaVersion ->
+                        stage("Java ${javaVersion}") {
+                            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                                try {
+                                    performBuild(javaVersion)
+                                } finally {
+                                    performPost(javaVersion)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            githubNotify(
+                context: 'jenkins/windows-build',
+                status: currentBuild.currentResult == 'SUCCESS' ? 'SUCCESS' : 'FAILURE',
+                description: "Build ${currentBuild.currentResult}"
+            )
+        }
+    }
+}
+
+
+def performBuild(javaVersion) {
+    def cell = "Windows / Java ${javaVersion}"
+    def jdkTool = "windows-jdk${javaVersion}"
+
+    def jdkRoot = tool name: jdkTool, type: 'jdk'
+    def jdkHome = findJdkHome(cell, jdkRoot)
+
+    withEnv([
+        "JAVA_HOME=${jdkHome}",
+        "PATH+JDK=${jdkHome}\\bin"
+    ]) {
+        bat(label: "[${cell}] java -version", script: 'java -version')
+        // Serializes build execution per Windows agent to prevent concurrent ~/.m2 snapshot
+        // collisions and fixed port (9080/9443) conflicts between matrix cells.
+        // The lock name is shared with the other liberty-arquillian pipeline so both exclude each other.
+        lock(resource: "liberty-arquillian-${env.NODE_NAME}") {
+            // Kill Liberty servers left behind by earlier aborted/failed builds; they keep 9080/9443 bound.
+            killStaleLibertyServers(cell)
+            try {
+                withArtifactory {
+                    bat(label: "[${cell}] mvn clean install", script: 'mvn -V clean install -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
+                    bat(label: "[${cell}] mvn verify -Pit", script: 'mvn verify -Pit -U -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
+                }
+
+                dir('gradle-tests') {
+                    bat(label: "[${cell}] Gradle tests", script: 'gradlew.bat clean build -i -s')
+                }
+            } finally {
+                // Leave the ports free for the next cell/build even if tests failed or the build was aborted.
+                killStaleLibertyServers(cell)
+            }
+        }
+    }
+}
+
+// Stops Liberty servers started by the Maven (LibertyProjectServer) and Gradle (ArquillianManagedServer)
+// tests, but only those whose command line points inside THIS build's workspace, so other jobs/workspaces
+// are never touched. The workspace path gets a trailing backslash so ...PR-2 does not also match ...PR-2@2,
+// and '/' in the command line is normalised to '\'.
+// [char]92 / [char]47 are backslash / slash (a literal backslash would be eaten by the Groovy string).
+// Then logs anything still listening on the fixed test ports 9080/9443.
+def killStaleLibertyServers(String cell) {
+    bat(
+        label: "[${cell}] Kill stale Liberty servers",
+        script: '''@powershell -NoProfile -Command "$ws = $env:WORKSPACE + [char]92; Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'java.exe' -and $_.CommandLine -match 'LibertyProjectServer|ArquillianManagedServer' -and $_.CommandLine.Replace([char]47,[char]92).IndexOf($ws, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Write-Host ('Killing stale Liberty process ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force }; Start-Sleep -Seconds 2; Get-NetTCPConnection -LocalPort 9080,9443 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('Port ' + $_.LocalPort + ' still in use by PID ' + $_.OwningProcess) }; exit 0"'''
+    )
+}
+
+def performPost(javaVersion) {
+    // Maven unit tests, Maven integration tests (invoker clones to target/it) and Gradle tests
+    junit(
+        allowEmptyResults: true,
+        testResults: '**/surefire-reports/TEST-*.xml, **/failsafe-reports/TEST-*.xml, gradle-tests/**/build/test-results/**/TEST-*.xml',
+        checksName: "Windows / Java ${javaVersion}"
+    )
+}
+
+// Returns the directory containing bin\java.exe below the JDK tool root. The JDK
+// archives can unpack into a versioned subfolder, so the tool root itself is not always JAVA_HOME.
+// Falls back to the tool root when nothing is found.
+def findJdkHome(String cell, String jdkRoot) {
+    def found = bat(
+        label: "[${cell}] Locate JDK home",
+        script: "@powershell -NoProfile -Command \"Get-ChildItem -Path '${jdkRoot}' -Recurse -Depth 2 -Filter java.exe | Where-Object { \$_.Directory.Name -eq 'bin' } | Select-Object -First 1 | ForEach-Object { \$_.Directory.Parent.FullName }\"",
+        returnStdout: true
+    ).trim()
+    return found ?: jdkRoot
+}
+
+// Runs the body with the Liberty Tools Artifactory mirror settings.xml available as
+// LT_ARTIFACTORY_SETTINGS_FILE (credentials come from the matrix environment block).
+def withArtifactory(Closure body) {
+    configFileProvider([
+        configFile(fileId: 'liberty.tools.artifactory.settings.xml', variable: 'LT_ARTIFACTORY_SETTINGS_FILE')
+    ]) {
+        body()
+    }
+}
