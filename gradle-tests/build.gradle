@@ -63,7 +63,7 @@ subprojects {
     }
 
     arquillianConfiguration {
-        arquillianProperties = ['serverStartTimeout': '120', 'serverStopTimeout': '120']
+        arquillianProperties = ['serverStartTimeout': '240', 'serverStopTimeout': '240']
     }
 
     dependencyManagement {

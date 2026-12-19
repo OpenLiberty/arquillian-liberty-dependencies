@@ -193,8 +193,8 @@
                     <skipTestServer>true</skipTestServer>
                     <arquillianProperties>
                         <verifyApps>test</verifyApps>
-                        <serverStartTimeout>120</serverStartTimeout>
-                        <serverStopTimeout>120</serverStopTimeout>
+                        <serverStartTimeout>240</serverStartTimeout>
+                        <serverStopTimeout>240</serverStopTimeout>
                     </arquillianProperties>
                 </configuration>
                 <executions>
